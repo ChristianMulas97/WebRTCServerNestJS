@@ -1,77 +1,86 @@
-import { ConnectedSocket, MessageBody, OnGatewayConnection, OnGatewayDisconnect, SubscribeMessage, WebSocketGateway, WsException } from '@nestjs/websockets';
-import { UsePipes, ValidationPipe } from '@nestjs/common';
+import { ConnectedSocket, OnGatewayConnection, OnGatewayDisconnect, WebSocketGateway, WsException } from '@nestjs/websockets';
 import { WebSocket } from 'ws';
 import { SignalingService } from './signaling.service';
 import { SignalingEventType } from './dto/signaling-message/signaling-message-type.dto';
-import { PeerInfoDTO } from './dto/peer-info.dto';
-import { Answer, Connected, IceCandidate, Join, Joined, Offer, PeerJoined, PeerLeft, Registered, RoomsList, SignalingMessage } from './dto/signaling-message/signaling-message.dto';
+import { Connected, Joined, PeerJoined, PeerLeft, Registered, RoomCreated, RoomsList } from './dto/signaling-message/signaling-message.dto';
 
 @WebSocketGateway({
   path: '/ws',
 })
-@UsePipes(
-  new ValidationPipe({
-    whitelist: true,
-    transform: true,
-    forbidNonWhitelisted: true,
-    exceptionFactory: (errors) => new WsException(errors),
-  }),
-)
 export class SignalingGateway implements OnGatewayConnection, OnGatewayDisconnect {
   constructor(private readonly signalingService: SignalingService) {}
 
   async handleConnection(@ConnectedSocket() client: WebSocket) {
+    console.log('WS connected');
+
+    client.on('message', async (raw) => {
+      try {
+        const text = raw.toString();
+        console.log('RAW WS MESSAGE:', text);
+
+        const message = JSON.parse(text);
+        await this.handleRawMessage(client, message);
+      } 
+      catch (error) {
+        console.error('WS message error:', error);
+      }
+    });
+
     this.signalingService.send(client, new Connected());
   }
 
   async handleDisconnect(@ConnectedSocket() client: WebSocket) {
+    console.log('WS disconnected');
     const { roomInfo, leftPeerId, remainingPeerIds } = await this.signalingService.unregisterPeer(client);
-
+    console.log('Room info:', roomInfo);
+    console.log('Left peer id:', leftPeerId);
+    console.log('Remaining peer ids:', remainingPeerIds);
     if (roomInfo && leftPeerId) {
       this.signalingService.broadcastToPeers(remainingPeerIds, new PeerLeft(roomInfo.roomId, leftPeerId));
     }
   }
 
-  @SubscribeMessage(SignalingEventType.REGISTER)
-  async handleRegister(@ConnectedSocket() client: WebSocket, @MessageBody() body: PeerInfoDTO) {
-    this.signalingService.registerPeer(client, body);
-    this.signalingService.send(client, new Registered(body.peerId));
+  private async handleRawMessage(client: WebSocket, message: any) {
+    switch (message.eventType) {
+      case SignalingEventType.REGISTER: {
+        this.signalingService.registerPeer(client, message);
+        this.signalingService.send(client, new Registered(message.peerId));
+        return;
+      }
+
+      case SignalingEventType.REQUEST_ROOMS: {
+        const rooms = await this.signalingService.getAvaliableRooms();
+        this.signalingService.send(client, new RoomsList(rooms));
+        return;
+      }
+
+      case SignalingEventType.CREATE_ROOM: {
+        const roomId = await this.signalingService.createRoom(client);
+        this.signalingService.send(client, new RoomCreated(roomId));
+        return;
+      }
+
+      case SignalingEventType.JOIN: {
+        const { joinedPeer, otherPeers } = await this.signalingService.joinRoom(client, message.roomId);
+
+        this.signalingService.send(client, new Joined(message.roomId, otherPeers));
+        this.signalingService.broadcastToPeers(otherPeers.map((peer) => peer.peerId), new PeerJoined(message.roomId, joinedPeer));
+        return;
+      }
+
+      case SignalingEventType.PEER_UPDATE:
+      case SignalingEventType.OFFER:
+      case SignalingEventType.ANSWER:
+      case SignalingEventType.ICE_CANDIDATE: {
+        await this.forwardRtcMessage(client, message);
+        return;
+      }
+
+      default: return;
+    }
   }
 
-  @SubscribeMessage(SignalingEventType.REQUEST_ROOMS)
-  async handleRequestRooms(@ConnectedSocket() client: WebSocket) {
-    const rooms = await this.signalingService.getAvaliableRooms();
-    this.signalingService.send(client, new RoomsList(rooms));
-  }
-
-  @SubscribeMessage(SignalingEventType.JOIN)
-  async handleJoinRoom(@ConnectedSocket() client: WebSocket, @MessageBody() body: Join) {
-    const {joinedPeer, otherPeers} = await this.signalingService.joinRoom(client, body.roomId);
-    this.signalingService.send(client, new Joined(body.roomId, otherPeers));
-    this.signalingService.broadcastToPeers(otherPeers.map(peer => peer.peerId), new PeerJoined(body.roomId, joinedPeer));
-  }
-
-  @SubscribeMessage(SignalingEventType.PEER_UPDATE)
-  async handlePeerUpdate(@ConnectedSocket() client: WebSocket, @MessageBody() body: SignalingMessage) {
-    await this.forwardRtcMessage(client, body);
-  }
-
-  @SubscribeMessage(SignalingEventType.OFFER)
-  async handleOffer(@ConnectedSocket() client: WebSocket, @MessageBody() body: Offer) {
-    await this.forwardRtcMessage(client, body);
-  }
-
-  @SubscribeMessage(SignalingEventType.ANSWER)
-  async handleAnswer(@ConnectedSocket() client: WebSocket, @MessageBody() body: Answer) {
-    await this.forwardRtcMessage(client, body);
-  }
-
-  @SubscribeMessage(SignalingEventType.ICE_CANDIDATE)
-  async handleIceCandidate(@ConnectedSocket() client: WebSocket, @MessageBody() body: IceCandidate) {
-    await this.forwardRtcMessage(client, body);
-  }
-
-  private async forwardRtcMessage(client: WebSocket, message: SignalingMessage | any) {
+  private async forwardRtcMessage(client: WebSocket, message: any) {
     const sender = await this.signalingService.getPeerBySocket(client);
     if (!sender) {
       throw new WsException('Peer not registered');

@@ -48,6 +48,23 @@ export class Registered extends SignalingMessage {
     }
 }
 
+export class CreateRoom extends SignalingMessage {
+    constructor() {
+        super(SignalingEventType.CREATE_ROOM)
+    }
+}
+
+export class RoomCreated extends SignalingMessage {
+    @IsString()
+    @IsNotEmpty()
+    roomId: string;
+
+    constructor(roomId: string) {
+        super(SignalingEventType.ROOM_CREATED)
+        this.roomId = roomId;
+    }
+}
+
 export class RequestRooms extends SignalingMessage {
     constructor() {
         super(SignalingEventType.REQUEST_ROOMS)

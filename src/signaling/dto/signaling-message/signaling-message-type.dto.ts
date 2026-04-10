@@ -7,6 +7,9 @@ export enum SignalingEventType {
     REQUEST_ROOMS = 'request_rooms',
     ROOMS_LIST = 'rooms_list',
 
+    CREATE_ROOM = 'create_room',
+    ROOM_CREATED = 'room_created',
+
     JOIN = 'join',
     JOINED = 'joined',
 

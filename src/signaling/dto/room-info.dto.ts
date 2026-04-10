@@ -2,16 +2,10 @@ import { PeerInfoDTO } from "./peer-info.dto";
 
 export class RoomInfoDTO {
     roomId: string;
-    roomName: string;
-    roomDescription: string;
-    roomOwner: string;
-    private roomMembers: Map<string, PeerInfoDTO>;
+    roomMembers: Map<string, PeerInfoDTO>;
 
-    constructor(roomId: string, roomName: string, roomDescription: string, roomOwner: string, roomMembers: Map<string, PeerInfoDTO>) {
+    constructor(roomId: string, roomMembers: Map<string, PeerInfoDTO>) {
         this.roomId = roomId;
-        this.roomName = roomName;
-        this.roomDescription = roomDescription;
-        this.roomOwner = roomOwner;
         this.roomMembers = roomMembers;
     }
 
